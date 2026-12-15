@@ -135,14 +135,29 @@ test('reduced motion draws the move immediately and keeps the reset board still'
   await expect(square(page, 2, 2, 'X')).toBeVisible();
 });
 
-test('sound is opt-in and can be muted again using the same control', async ({ page }) => {
+test('music is on by default, starts with the first move, and can be muted', async ({ page }) => {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      if (this.src.endsWith('/music.m4a')) window.gameMusic = this;
+      return play.call(this);
+    };
+  });
   await openGame(page);
   const sound = page.getByRole('button', { name: 'Sound' });
+  await expect(sound).toHaveAttribute('aria-pressed', 'true');
+  await square(page, 1, 1).click();
+  await expect.poll(() => page.evaluate(() => window.gameMusic?.currentTime ?? 0)).toBeGreaterThan(0);
+
+  await sound.click();
   await expect(sound).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => page.evaluate(() => window.gameMusic?.paused)).toBe(true);
+  await page.getByRole('button', { name: 'New game' }).click();
+  expect(await page.evaluate(() => window.gameMusic?.paused)).toBe(true);
+
   await sound.click();
   await expect(sound).toHaveAttribute('aria-pressed', 'true');
-  await sound.click();
-  await expect(sound).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => page.evaluate(() => window.gameMusic?.paused)).toBe(false);
 });
 
 test('the live region identifies the computer move', async ({ page }) => {

@@ -1,5 +1,4 @@
-// Sound is opt-in: one toggle starts the background music and enables a short,
-// synthesized click on each move. Nothing is downloaded until sound is turned on.
+// Sound is on by default. If autoplay is blocked, the first click or tap starts it.
 // Volume goes through a Web Audio gain node, because iOS ignores element volume.
 
 const MUSIC_URL = 'music.m4a';
@@ -7,7 +6,7 @@ const MUSIC_VOLUME = 0.35;
 const FADE_SECONDS = 0.6;
 
 /**
- * @param {HTMLButtonElement} button the toggle that enables sound
+ * @param {HTMLButtonElement} button the sound toggle
  * @returns {{ click(): Promise<void> | void }}
  */
 export function createSound(button) {
@@ -19,11 +18,11 @@ export function createSound(button) {
 
   /** @type {{ context: AudioContext, music: HTMLAudioElement, gain: GainNode } | undefined} */
   let graph;
-  let enabled = false;
+  let enabled = true;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let pauseTimer;
 
-  /** Builds the audio graph on first use, inside the user's click. */
+  /** Builds the audio graph on first use. */
   function audioGraph() {
     if (!graph) {
       const context = new Context();
@@ -70,17 +69,19 @@ export function createSound(button) {
   }
 
   /**
-   * Starts the music. play() and resume() are called synchronously inside the
-   * click: browsers with strict autoplay rules (Brave, Safari) reject playback
-   * that starts after an await.
+   * Call play() and resume() synchronously so a retry can use the browser's
+   * activation from the current click.
    */
-  function turnOn() {
+  function startMusic() {
     const { context, music, gain } = audioGraph();
     clearTimeout(pauseTimer);
     Promise.all([context.resume(), music.play()])
       .then(() => { if (enabled) fade(gain, MUSIC_VOLUME); })
-      .catch(error => console.warn('Music could not start:', error));
-    void click();
+      .catch(error => {
+        if (error.name !== 'NotAllowedError' && error.name !== 'AbortError') {
+          console.warn('Music could not start:', error);
+        }
+      });
   }
 
   function turnOff() {
@@ -94,8 +95,25 @@ export function createSound(button) {
   button.addEventListener('click', () => {
     enabled = !enabled;
     button.setAttribute('aria-pressed', String(enabled));
-    if (enabled) turnOn();
-    else turnOff();
+    if (enabled) {
+      startMusic();
+      void click();
+    } else {
+      turnOff();
+    }
   });
+
+  /** @param {MouseEvent} event */
+  function startOnInteraction(event) {
+    if (!event.isTrusted) return;
+    document.removeEventListener('click', startOnInteraction, true);
+    if (enabled && event.target instanceof Node && !button.contains(event.target)
+        && (graph?.music.paused || graph?.context.state !== 'running')) {
+      startMusic();
+    }
+  }
+
+  document.addEventListener('click', startOnInteraction, true);
+  startMusic();
   return { click };
 }
